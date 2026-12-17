@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Conversation chime",
+    "description": "Plays a short chime when the agent starts waiting on a question, plan review, or permission approval, and another when a conversation turn finishes. Both cues are synthesized locally with Web Audio: no audio file, no network request, and no data leaves this machine. Every top-level conversation is watched, including a fork, so a turn that ends while you are reading another one still chimes; subagent runs stay silent. A run that continues straight into another round (a goal-driven run) holds the completion cue for a moment and drops it, so one round finishing is not announced as the end of the work. Nothing is written to the Session log. Turn the bundle off in Plugins to stop the sounds."
+  }
+}

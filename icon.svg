@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="Conversation chime">
+  <path d="M17 9.4c-3.9 0-6.9 3.1-6.9 7v3.4l-1.9 3c-.35.55.04 1.25.68 1.25h16.24c.64 0 1.03-.7.68-1.25l-1.9-3v-3.4c0-3.9-3-7-6.9-7z"
+        fill="none" stroke="#4a7fb5" stroke-width="2.4" stroke-linejoin="round"/>
+  <path d="M17 9.4V6.8" fill="none" stroke="#4a7fb5" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M15.3 26.4a1.7 1.7 0 0 0 3.4 0" fill="none" stroke="#4a7fb5" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M25.2 13.6a6.6 6.6 0 0 1 0 7.2" fill="none" stroke="#2f5f8f" stroke-width="2" stroke-linecap="round"/>
+  <path d="M28.6 10.8a10.6 10.6 0 0 1 0 12.8" fill="none" stroke="#2f5f8f" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
+</svg>

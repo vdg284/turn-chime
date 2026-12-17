@@ -1,0 +1,3 @@
+- insert:
+    - id: turn-chime
+      name: '@local/turn-chime'
