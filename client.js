@@ -26,12 +26,6 @@
   const COMPLETION_PEAK = 0.13
 
 /**
- * Fallback guard for a cue played without an identity token: a caller that
- * cannot name its request is deduplicated by time instead.
- */
-const REPEAT_GUARD_MS = 400
-
-/**
  * How long a completion waits before it sounds. A goal-driven run closes one
  * Turn and immediately starts the next, so an immediate cue would announce
  * "finished" once per round; a round that resumes inside this window cancels
@@ -57,6 +51,76 @@ const CUES = {
 }
 
 /**
+ * Decide which cues one overlay should play for a new status snapshot.
+ *
+ * The policy owns the edge rules and their state: the first snapshot is a
+ * silent baseline, subagent sessions never count as top-level completions,
+ * a live question is announced once, and a round that resumes cancels the
+ * previous completion cue. The engine only turns the returned decisions into
+ * audio.
+ * @returns {{ observe: (statuses: Map<string, object>, sessions: object) => { resume: boolean, question: boolean, done: boolean } }} one policy instance.
+ */
+function createCuePolicy() {
+  /** @type {Map<string, { key: string | undefined, running: boolean }> | null} */
+  let previous = null
+  /** Request keys already announced. */
+  const announced = new Set()
+  /**
+   * The last question token heard. The engine used to remember this after the
+   * 512-entry set was cleared; keeping it here preserves that guard.
+   * @type {string | undefined}
+   */
+  let lastQuestionToken
+
+  return {
+    observe(statuses, sessions) {
+      const prior = previous
+      const next = new Map()
+      const topLevel = new Set()
+      const rows = sessions !== null && typeof sessions === 'object' ? sessions.byId : undefined
+      for (const id of Object.keys(rows ?? {})) {
+        // Only a subagent run is excluded. A historical ordinary fork may keep
+        // a parent id while still being a conversation of its own.
+        if (rows[id].origin === 'subagent') continue
+        topLevel.add(id)
+      }
+      const statusEntries = statuses instanceof Map ? statuses : []
+      let question = false
+      let done = false
+      let resumed = false
+      for (const [id, status] of statusEntries) {
+        const interaction = status.pendingInteraction
+        const key = interaction === undefined ? undefined : String(interaction.key)
+        next.set(id, { key, running: status.running === true })
+        if (prior === null) continue
+        const before = prior.get(id)
+        // A Session first seen in this render has no edge to report; the next
+        // change against the recorded baseline does.
+        if (before === undefined) continue
+        // A live request publishes a card without `review`; the read-only card
+        // of an already-answered call carries the recorded answers instead and
+        // must not sound the "come and answer me" cue.
+        if (key !== undefined && interaction.review === undefined) {
+          const token = `${id}\u0000${key}`
+          if (!announced.has(key) && lastQuestionToken !== token) {
+            announced.add(key)
+            lastQuestionToken = token
+            question = true
+          }
+        }
+        if (topLevel.has(id) && status.running === true && before.running === false) resumed = true
+        if (topLevel.has(id) && before.running && status.running === false) done = true
+      }
+      // A long session list would otherwise accumulate every question ever
+      // announced; the identity of an old request is no longer needed.
+      if (announced.size > 512) announced.clear()
+      previous = next
+      return { resume: resumed, question, done }
+    },
+  }
+}
+
+/**
  * Create the audio engine owned by one plugin instance.
  *
  * The AudioContext is created on first use, never at registration, so a page
@@ -71,10 +135,6 @@ function createChimeEngine() {
   let closed = false
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let pendingDone
-  /** @type {Map<string, number>} */
-  const lastPlayed = new Map()
-  /** @type {Map<string, string>} */
-  const lastToken = new Map()
   /** @type {Array<() => void>} */
   const listeners = []
 
@@ -166,21 +226,6 @@ function createChimeEngine() {
     }
   }
 
-  /**
-   * Decide whether a cue is a repeat of the one already played.
-   * @param {'question'|'done'} kind - which cue.
-   * @param {string} [token] - identity of the request, when the caller has one.
-   * @returns {boolean} whether this cue must stay silent.
-   */
-  function isRepeat(kind, token) {
-    if (token !== undefined) {
-      if (lastToken.get(kind) === token) return true
-      lastToken.set(kind, token)
-      return false
-    }
-    return Date.now() - (lastPlayed.get(kind) ?? 0) < REPEAT_GUARD_MS
-  }
-
   /** Drop a completion still waiting out its settle window. */
   function cancelDone() {
     if (pendingDone === undefined) return
@@ -191,21 +236,17 @@ function createChimeEngine() {
   return {
     /**
      * A question, plan review, or approval is waiting for the user.
-     * @param {string} [token] - identity of the request that opened the popup.
      */
-    question(token) {
-      if (closed || isRepeat('question', token)) return
-      lastPlayed.set('question', Date.now())
+    question() {
+      if (closed) return
       emit('question')
     },
     /**
      * A top-level turn closed. The cue waits briefly, because a goal-driven run
      * closes one Turn and starts the next; {@link resume} cancels it.
-     * @param {string} [token] - identity of the completion edge.
      */
-    done(token) {
-      if (closed || isRepeat('done', token)) return
-      lastPlayed.set('done', Date.now())
+    done() {
+      if (closed) return
       cancelDone()
       pendingDone = setTimeout(() => {
         pendingDone = undefined
@@ -221,8 +262,6 @@ function createChimeEngine() {
       cancelDone()
       for (const remove of listeners.splice(0)) remove()
       resumeArmed = false
-      lastPlayed.clear()
-      lastToken.clear()
       const audio = context
       context = undefined
       if (audio === undefined) return
@@ -248,72 +287,14 @@ window.__ModuleLoader__.load({
     function Chime(props) {
       const statuses = props.useSessionStatus(snapshot => snapshot)
       const sessions = props.useSessions(snapshot => snapshot)
-      const previous = React.useRef(null)
-      const completions = React.useRef(0)
-      /**
-       * Request keys already announced. A dismissed question can be reopened
-       * from its tool call row, which republishes the same key; that is the user
-       * returning to a popup they already heard, not a new one.
-       */
-      const announced = React.useRef(new Set())
+      const policy = React.useRef(null)
+      if (policy.current === null) policy.current = createCuePolicy()
 
       React.useEffect(() => {
-        const prior = previous.current
-        const next = new Map()
-        const topLevel = new Set()
-        // `useSessions` is the Session catalog for every scope. Guard the shape
-        // anyway: a composition that supplied another snapshot must not make
-        // this occupant throw and blank the overlay cell.
-        const rows = sessions !== null && typeof sessions === 'object' ? sessions.byId : undefined
-        for (const id of Object.keys(rows ?? {})) {
-          // Only a subagent run is excluded. A historical ordinary fork may
-          // keep a parent id while still being a conversation of its own.
-          if (rows[id].origin === 'subagent') continue
-          topLevel.add(id)
-        }
-        const statusEntries = statuses instanceof Map ? statuses : []
-        let question = false
-        let questionToken
-        let done = false
-        let doneToken
-        let resumed = false
-        for (const [id, status] of statusEntries) {
-          const interaction = status.pendingInteraction
-          const key = interaction === undefined ? undefined : String(interaction.key)
-          next.set(id, { key, running: status.running === true })
-          if (prior === null) continue
-          const before = prior.get(id)
-          // A Session first seen in this render has no edge to report; the next
-          // change against the recorded baseline does.
-          if (before === undefined) continue
-          // A live request publishes a card without `review`; the read-only card
-          // of an already-answered call carries the recorded answers instead and
-          // must not sound the "come and answer me" cue. Checking the card rather
-          // than the running state keeps a question opened by an idle command
-          // (a slash command asking for confirmation) audible.
-          if (key !== undefined
-            && interaction.review === undefined
-            && !announced.current.has(key)) {
-            announced.current.add(key)
-            question = true
-            questionToken = `${id}\u0000${key}`
-          }
-          if (topLevel.has(id) && status.running === true && before.running === false) resumed = true
-          if (topLevel.has(id) && before.running && status.running === false) {
-            done = true
-            completions.current += 1
-            doneToken = `done:${String(completions.current)}`
-          }
-        }
-        // A long session list would otherwise accumulate every question ever
-        // announced; the identity of an old request is no longer needed.
-        if (announced.current.size > 512) announced.current.clear()
-        previous.current = next
-        // A new round starting right after a closed one means the work is not
-        // finished, so the pending completion cue is withdrawn.
-        if (resumed) props.chime.resume()
-        if (question) props.chime.question(questionToken)
-        if (done) props.chime.done(doneToken)
+        const decisions = policy.current.observe(statuses, sessions)
+        if (decisions.resume) props.chime.resume()
+        if (decisions.question) props.chime.question()
+        if (decisions.done) props.chime.done()
       }, [statuses, sessions, props.chime])
 
       return null
@@ -326,16 +307,10 @@ window.__ModuleLoader__.load({
         ctx.effect(() => () => { engine.close() }, 'turn-chime: audio')
 
         const chime = {
-          /**
-           * The agent is waiting on an answer.
-           * @param {string} [token] - identity of the request that opened the popup.
-           */
-          question: (token) => { engine.question(token) },
-          /**
-           * A top-level turn finished.
-           * @param {string} [token] - identity of the completion edge.
-           */
-          done: (token) => { engine.done(token) },
+          /** The agent is waiting on an answer. */
+          question: () => { engine.question() },
+          /** A top-level turn finished. */
+          done: () => { engine.done() },
           /** A Session started running again; withdraw a pending completion. */
           resume: () => { engine.resume() },
         }

@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Plays a short chime when a question popup needs an answer and when a conversation turn finishes.",
+  "scripts": {
+    "test": "node test/turn-chime.test.cjs"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -16,6 +19,8 @@
     "cordis.patch.yml",
     "locale/*.json",
     "README.md",
+    "GLOSSARY.md",
+    "test",
     "icon.svg"
   ],
   "dsh": {

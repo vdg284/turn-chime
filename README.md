@@ -34,6 +34,16 @@ looking at the screen.
 - A page that blocks audio until you interact still hears every later chime:
   the engine resumes on your first click or key press.
 
+## Tests
+
+`npm test` runs `test/turn-chime.test.cjs`. It loads the real `client.js`
+through the same `window.__ModuleLoader__` registration the page uses, drives
+the overlay with synthetic Session snapshots, and records the notes scheduled
+by a stub `AudioContext`. It covers the silent first render, question and
+completion edges, duplicate suppression, the read-only review card, resumed
+rounds, subagents, ordinary forks, the 512-entry cleanup guard, and malformed
+snapshots.
+
 ## Turning it off
 
 Open **Plugins**, find **对话提示音 / Conversation chime** under installed
@@ -55,9 +65,9 @@ output volume, and it is deliberately quiet.
 | File | Role |
 |---|---|
 | `index.js` | Host half; an empty `apply()` because the bundle has no Host behavior. |
-| `client.js` | The overlay occupant: Session status edges → Web Audio cues. |
+| `client.js` | The overlay adapter. `CuePolicy` owns Session status edges and identity state; the engine turns decisions into Web Audio cues. |
 | `cordis.patch.yml` | Inserts the Loader row this bundle owns. |
-| `../tools/turn-chime.test.cjs` | Headless test of the edge rules and the cues (in the workspace, outside the bundle). |
+| `test/turn-chime.test.cjs` | Headless behavior test through the real registration seam. |
 
 ## Implementation note
 
